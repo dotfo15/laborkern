@@ -1,0 +1,15 @@
+# Umgebung und Caches
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Bauordner
+build/
+dist/
+
+# Tokens (nie einchecken)
+.env
+
+# Sperrdateien
+.~lock.*#
