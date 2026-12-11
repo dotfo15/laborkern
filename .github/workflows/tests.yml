@@ -1,0 +1,43 @@
+# Alle Tests bei jedem Push und Pull Request unter Windows und Linux prüfen.
+# GUI-Tests (Tk) werden ohne Anzeige übersprungen, also unter Linux; die PDF/A-Prüfung mit veraPDF läuft nur unter Linux.
+name: Tests
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  pytest:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+      - name: Abhängigkeiten
+        run: uv sync --locked
+      # PDF/A-3b-Prüfung (tests/test_pdfa_verapdf.py) mit veraPDF, nur unter Linux
+      - uses: actions/setup-java@v5
+        if: runner.os == 'Linux'
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: veraPDF installieren
+        if: runner.os == 'Linux'
+        run: |
+          curl -sSLo /tmp/verapdf.zip https://software.verapdf.org/releases/verapdf-installer.zip
+          unzip -q /tmp/verapdf.zip -d /tmp/verapdf
+          sudo mkdir -p /opt/verapdf && sudo chown "$USER" /opt/verapdf
+          java -jar /tmp/verapdf/*/verapdf-izpack-installer-*.jar .github/verapdf-auto-install.xml
+          /opt/verapdf/verapdf --version
+          echo "VERAPDF=/opt/verapdf/verapdf" >> "$GITHUB_ENV"
+          echo "VERAPDF_PFLICHT=1" >> "$GITHUB_ENV"
+      - name: pytest
+        run: uv run pytest
