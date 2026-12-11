@@ -17,5 +17,5 @@ Leicht zu importieren (ohne matplotlib und Tk); die Bausteine liegen in Untermod
 """
 from .app import App, app, einrichten
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 __all__ = ["App", "app", "einrichten", "__version__"]
