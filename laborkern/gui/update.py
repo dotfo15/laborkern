@@ -140,31 +140,53 @@ TOKEN_SEITE = "https://github.com/settings/personal-access-tokens/new"
 
 def token_link() -> str:
     """Link zu GitHub: neuer fein abgestufter Token, vorausgefüllt mit Name, Beschreibung, Besitzer des
-    Repositorys, 366 Tagen Laufzeit und nur dem Leserecht „Contents“ (reicht für Releases und ihre Dateien).
+    Repositorys, 365 Tagen Laufzeit und nur dem Leserecht „Contents“ (reicht für Releases und ihre Dateien).
+    Nicht 366: Die URL nimmt laut Doku bis 366 an, das Formular lehnt mehr als 365 Tage aber ab.
     Das Repository selbst lässt sich nicht vorauswählen: auf der Seite „Only select repositories“ wählen."""
     a = programm()
     besitzer, _, name = a.repo.partition("/")
     q = {"name": f"{a.name} Updates"[:40],
          "description": f"{a.name}: read releases of {a.repo} for the update check",
-         "target_name": besitzer, "expires_in": "366", "contents": "read"}
+         "target_name": besitzer, "expires_in": "365", "contents": "read"}
     return TOKEN_SEITE + "?" + urllib.parse.urlencode(q)
 
 
-def token_pruefen(tok: str) -> str:
-    """Zugriff mit tok auf das Repository prüfen. Rückgabe: "ok", "ungueltig" (401), "kein_zugriff" (403/404);
-    OSError bei Netzfehlern."""
-    req = urllib.request.Request(f"https://api.github.com/repos/{repo()}",
-                                 headers={"User-Agent": user_agent(), "Accept": "application/vnd.github+json",
-                                          "Authorization": f"Bearer {tok.strip()}"})
+def _token_request(tok: str, url: str) -> urllib.request.Request:
+    return urllib.request.Request(url, headers={"User-Agent": user_agent(), "Accept": "application/vnd.github+json",
+                                                "Authorization": f"Bearer {tok.strip()}"})
+
+
+def weitere_private_repos(tok: str) -> list[str]:
+    """Private Repositorys außer dem eigenen, die tok lesen kann (höchstens 100, erste Seite genügt).
+    Ein fein abgestufter Token mit „Only select repositories“ und nur dem eigenen liefert hier nichts weiter;
+    mit „All repositories“ (oder ein klassischer Token mit „repo“) alle privaten des Besitzers.
+    Lässt GitHub die Abfrage nicht zu: leere Liste (dann lässt sich nichts feststellen)."""
+    url = "https://api.github.com/user/repos?visibility=private&per_page=100"
     try:
-        with _OPENER.open(req, timeout=TIMEOUT):
-            return "ok"
+        with _OPENER.open(_token_request(tok, url), timeout=TIMEOUT) as r:
+            daten = json.loads(r.read())
+    except (urllib.error.HTTPError, ValueError):
+        return []
+    eigenes = repo().lower()
+    return sorted(n for d in daten if isinstance(d, dict)
+                  and (n := d.get("full_name")) and n.lower() != eigenes)
+
+
+def token_pruefen(tok: str) -> tuple[str, list[str]]:
+    """Zugriff mit tok auf das Repository prüfen. Rückgabe (ergebnis, weitere private Repositorys):
+    "ok", "zu_weit" (Zugriff, aber auch auf weitere private Repositorys), "ungueltig" (401),
+    "kein_zugriff" (403/404); OSError bei Netzfehlern."""
+    try:
+        with _OPENER.open(_token_request(tok, f"https://api.github.com/repos/{repo()}"), timeout=TIMEOUT):
+            pass
     except urllib.error.HTTPError as e:
         if e.code == 401:
-            return "ungueltig"
+            return "ungueltig", []
         if e.code in (403, 404):
-            return "kein_zugriff"
+            return "kein_zugriff", []
         raise
+    weitere = weitere_private_repos(tok)
+    return ("zu_weit" if weitere else "ok"), weitere
 
 
 class _NoAuthOnOtherHosts(urllib.request.HTTPRedirectHandler):
@@ -695,27 +717,32 @@ class TokenDialog(tk.Toplevel):
     def _meldung(self, text: str, art: str = "Hint") -> None:
         self.status.configure(text=text, style=f"{art}.TLabel")
 
-    def _pruefen(self) -> bool:
+    def _pruefen(self) -> str:
+        """Token prüfen und das Ergebnis anzeigen: "ok", "zu_weit", "ungueltig", "kein_zugriff", "leer" oder "netz"."""
         tok = self.wert.get().strip()
         if not tok:
             self._meldung(T("ui.token.empty"), "Warn")
-            return False
+            return "leer"
         self._meldung(T("ui.token.checking"))
         self.update_idletasks()
         try:
-            ergebnis = token_pruefen(tok)
+            ergebnis, weitere = token_pruefen(tok)
         except Exception as e:  # noqa: BLE001 – Netzfehler nur melden
             self._meldung(T("ui.token.no_connection", fehler=e), "Warn")
-            return False
-        text = {"ok": T("ui.token.ok", repo=programm().repo), "ungueltig": T("ui.token.invalid"),
-                "kein_zugriff": T("ui.token.no_access", repo=programm().repo)}[ergebnis]
+            return "netz"
+        r = programm().repo
+        namen = ", ".join(weitere[:3]) + (", …" if len(weitere) > 3 else "")
+        text = {"ok": T("ui.token.ok", repo=r), "ungueltig": T("ui.token.invalid"),
+                "kein_zugriff": T("ui.token.no_access", repo=r),
+                "zu_weit": T("ui.token.too_broad", repo=r, anzahl=len(weitere), namen=namen)}[ergebnis]
         self._meldung(text, "Ok" if ergebnis == "ok" else "Warn")
-        return ergebnis == "ok"
+        return ergebnis
 
     def _speichern(self):
         tok = self.wert.get().strip()
-        if tok and not self._pruefen() and not messagebox.askyesno(
-                T("ui.token.title"), T("ui.token.save_anyway"), icon="warning", parent=self):
+        ergebnis = self._pruefen() if tok else "ok"
+        frage = {"ok": None, "zu_weit": T("ui.token.save_too_broad")}.get(ergebnis, T("ui.token.save_anyway"))
+        if frage and not messagebox.askyesno(T("ui.token.title"), frage, icon="warning", parent=self):
             return
         try:
             token_speichern(tok or None)

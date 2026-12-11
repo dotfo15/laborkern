@@ -57,7 +57,7 @@ def test_export_und_aus_export_oeffnen(fenster, tmp_path, monkeypatch):
 
 
 def test_token_dialog(fenster, monkeypatch):
-    monkeypatch.setattr(update, "token_pruefen", lambda tok: "ok")
+    monkeypatch.setattr(update, "token_pruefen", lambda tok: ("ok", []))
     geoeffnet = []
     monkeypatch.setattr(update.webbrowser, "open", geoeffnet.append)
     d = update.TokenDialog(fenster)
@@ -73,5 +73,21 @@ def test_token_dialog(fenster, monkeypatch):
         assert d.wert.get() == "github_pat_x"
         d._entfernen()
         assert update.gespeicherter_token() is None
+    finally:
+        d.destroy()
+
+
+def test_token_dialog_zu_weit(fenster, monkeypatch):
+    """Ein Token mit Zugriff auf weitere private Repositorys: Warnung mit Namen, Speichern nur nach Rückfrage."""
+    monkeypatch.setattr(update, "token_pruefen", lambda tok: ("zu_weit", ["dotfo15/a", "dotfo15/b", "dotfo15/c", "dotfo15/d"]))
+    fragen = []
+    monkeypatch.setattr(update.messagebox, "askyesno", lambda titel, text, **kw: fragen.append(text) or False)
+    d = update.TokenDialog(fenster)
+    try:
+        d.wert.set("github_pat_breit")
+        assert d._pruefen() == "zu_weit"
+        assert "dotfo15/a, dotfo15/b, dotfo15/c, …" in d.status.cget("text") and "4" in d.status.cget("text")
+        d._speichern()
+        assert len(fragen) == 1 and update.gespeicherter_token() is None and d.winfo_exists()
     finally:
         d.destroy()
